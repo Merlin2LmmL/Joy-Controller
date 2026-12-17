@@ -43,39 +43,42 @@ hw.display.show()
 hw.touch()
 time.sleep_ms(700)
 
-sel=0; scroll=0; prev_up=prev_down=prev_sel=False
+def launch(sel):
+    hw.wait_release()
+    if sel==0:
+        import mode_controller;  mode_controller.run()
+    elif sel==1:
+        import mode_gaming;      mode_gaming.run()
+    elif sel==2:
+        import mode_streamdeck;  mode_streamdeck.run()
+    elif sel==3:
+        import mode_fileviewer;  mode_fileviewer.run()
+    elif sel==4:
+        mode_screensaver.run()
+        mode_screensaver.invalidate_cache()
+    hw.touch()
+    hw.wait_release()
+
+sel=0; scroll=0; dirty=True
+keys=hw.Keys()
 
 while True:
-    draw_menu(sel, scroll)
+    if dirty:
+        draw_menu(sel, scroll)
+        dirty=False
+    else:
+        if hw.idle():
+            dirty=True
+            keys=hw.Keys()
 
-    cu  = hw.btn(hw.btn_up)
-    cd  = hw.btn(hw.btn_down)
-    cse = hw.btn(hw.btn_right) or hw.btn(hw.btn_joy) or hw.btn(hw.btn_menu)
-
-    if cu and not prev_up:
-        sel=(sel-1)%len(MENU)
-        if sel<scroll: scroll=sel
-        if sel==len(MENU)-1: scroll=max(0,len(MENU)-VISIBLE)
-    if cd and not prev_down:
-        sel=(sel+1)%len(MENU)
-        if sel>=scroll+VISIBLE: scroll=sel-VISIBLE+1
-        if sel==0: scroll=0
-
-    if cse and not prev_sel:
-        hw.wait_release()
-        if sel==0:
-            import mode_controller;  mode_controller.run()
-        elif sel==1:
-            import mode_gaming;      mode_gaming.run()
-        elif sel==2:
-            import mode_streamdeck;  mode_streamdeck.run()
-        elif sel==3:
-            import mode_fileviewer;  mode_fileviewer.run()
-        elif sel==4:
-            mode_screensaver.run()
-            mode_screensaver.invalidate_cache()
-        hw.touch()
-        hw.wait_release()
-
-    prev_up,prev_down,prev_sel=cu,cd,cse
-    time.sleep_ms(40)
+    for key in keys.poll():
+        if key=="up":
+            sel=(sel-1)%len(MENU)
+        elif key=="down":
+            sel=(sel+1)%len(MENU)
+        elif key in ("right","ok","menu"):
+            launch(sel)
+            keys=hw.Keys()
+        scroll=min(max(scroll, sel-VISIBLE+1), sel)
+        dirty=True
+    time.sleep_ms(15)

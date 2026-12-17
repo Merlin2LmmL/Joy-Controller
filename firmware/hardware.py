@@ -82,6 +82,37 @@ def wait_release():
     while any_key():
         time.sleep_ms(10)
 
+class Keys:
+    """Fresh presses of the buttons, with auto repeat for the d-pad."""
+    PINS = (("up", btn_up), ("down", btn_down), ("left", btn_left), ("right", btn_right),
+            ("ok", btn_joy), ("menu", btn_menu))
+
+    def __init__(self):
+        # buttons still held from the last screen don't count
+        self.next = {name: None for name, pin in self.PINS if pin.value() == 0}
+
+    def poll(self):
+        now = time.ticks_ms()
+        hits = []
+        for name, pin in self.PINS:
+            if not btn(pin):
+                self.next.pop(name, None)
+            elif name not in self.next:
+                hits.append(name)
+                self.next[name] = None if name in ("ok", "menu") else time.ticks_add(now, 300)
+            elif self.next[name] is not None and time.ticks_diff(now, self.next[name]) >= 0:
+                hits.append(name)
+                self.next[name] = time.ticks_add(now, 100)
+        return hits
+
+def idle():
+    """For screens that only redraw on input. True if the screensaver ran."""
+    if _ss_callback[0] is None:
+        return False
+    t = time.ticks_ms()
+    _ss_callback[0]()
+    return time.ticks_diff(time.ticks_ms(), t) > 20
+
 def oled_msg(title, *lines):
     display.fill(0)
     display.text(title, 0, 1)
