@@ -6,9 +6,13 @@ import wbm
 
 START = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
 
-# name, nodes, time limit ms, evaluation noise in centipawns
-LEVELS = (("Easy", 100, 0, 300), ("Medium", 500, 0, 150),
-          ("Hard", 3000, 0, 60), ("Max", 100000, 8000, 4))
+# Elo, nodes, time limit ms, evaluation noise in centipawns. Rated on the PC
+# against Stockfish with limited strength, so only roughly comparable to people.
+LEVELS = (("600", 100, 0, 1500), ("800", 100, 0, 650), ("1000", 100, 0, 330),
+          ("1200", 280, 0, 190), ("1400", 600, 0, 137), ("1600", 1250, 0, 97),
+          ("1800", 2750, 0, 66), ("2000", 7000, 0, 34), ("2200", 30000, 0, 10),
+          ("2400", 120000, 9000, 4))
+TOP = len(LEVELS) - 1
 
 # 7x7 silhouettes. White pieces are lit, black ones are cut out of a lit tile.
 SHAPES = {
@@ -408,7 +412,7 @@ def _arena():
 
 def run():
     cfg = show_settings("CHESS", [["Color", ["White", "Black"], 0],
-                                  ["Level", [l[0] for l in LEVELS], 1],
+                                  ["Elo", [l[0] for l in LEVELS], 3],
                                   ["Hints", ["Off", "On"], 1],
                                   ["Eval", ["Off", "On"], 1],
                                   ["Pieces", ["Icons", "Letters"], 0],
