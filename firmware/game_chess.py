@@ -71,6 +71,8 @@ class Game:
         self.selected = None
         self.last = None
         self.seen = {}
+        self.takebacks = False
+        self.history = []
         self._set(START)
 
     def _set(self, fen):
@@ -88,10 +90,35 @@ class Game:
         self.seen[key] = self.seen.get(key, 0) + 1
 
     def move(self, uci):
+        self.history.append((self.fen, self.start, self.played[:], self.seen.copy(), self.last))
         self.last = (_index(uci[:2]), _index(uci[2:4]))
         self.played.append(uci)
         self.selected = None
         self._set(wbm.play(self.fen, uci))
+
+    def _turn_before(self):
+        """Index of the last position in the history where the player moved."""
+        side = "w" if self.human_white else "b"
+        for k in range(len(self.history) - 1, -1, -1):
+            if self.history[k][0].split()[1] == side:
+                return k
+        return None
+
+    def can_take_back(self):
+        return self.takebacks and self._turn_before() is not None
+
+    def take_back(self):
+        k = self._turn_before()
+        fen, self.start, self.played, self.seen, self.last = self.history[k]
+        del self.history[k:]
+        self.fen = fen
+        self.board = _parse(fen)
+        self.white = fen.split()[1] == "w"
+        self.legal = wbm.moves(fen).split()
+        self.check = wbm.check(fen)
+        self.selected = None
+        self.score = None
+        self.depth = 0
 
     def result(self):
         if not self.legal:
@@ -265,7 +292,7 @@ def _ponder(game, arena, ms):
     machine.freq(200_000_000)
     flags = WATCH_BUTTONS | INFO
     # don't judge from a table a weaker level filled with its noisy scores
-    if game.depth or LEVELS[game.level][0] == "Max":
+    if game.depth or game.level == TOP:
         flags |= KEEP_TABLE
     try:
         found = wbm.best(game.start, " ".join(game.played), 0x3FFFFFFF, ms, 0, 0, arena, flags)
@@ -278,11 +305,38 @@ def _ponder(game, arena, ms):
         game.score = int(score) if game.white else -int(score)
     return game.depth < 30
 
+def _pause(game, keys):
+    """The menu button with takebacks on. Returns "undo", "back" or "quit"."""
+    options = (["undo"] if game.can_take_back() else []) + ["back", "quit"]
+    pick = 0
+    while True:
+        d = hw.display
+        d.fill_rect(30, 6, 68, 12 + 11 * len(options), 0)
+        d.rect(30, 6, 68, 12 + 11 * len(options), 1)
+        for i, name in enumerate(options):
+            y = 12 + 11 * i
+            if i == pick:
+                d.fill_rect(33, y - 1, 62, 10, 1)
+            d.text(name.upper(), 48, y, 0 if i == pick else 1)
+        d.show()
+        hits = keys.poll()
+        while not hits:
+            time.sleep_ms(15)
+            hits = keys.poll()
+        if "menu" in hits:
+            return "back"
+        if "ok" in hits:
+            return options[pick]
+        if "up" in hits:
+            pick = (pick - 1) % len(options)
+        if "down" in hits:
+            pick = (pick + 1) % len(options)
+
 def _human_turn(game, arena):
     """Returns False if the player left."""
     keys = hw.Keys()
     game.draw()
-    ponder = game.show_eval or LEVELS[game.level][0] == "Max"
+    ponder = game.show_eval or game.level == TOP
     game.depth = 0
     since = time.ticks_ms()
     while True:
@@ -301,9 +355,18 @@ def _human_turn(game, arena):
         since = time.ticks_ms()
         for key in hits:
             if key == "menu":
-                if game.selected is None:
+                if game.selected is not None:
+                    game.selected = None
+                    continue
+                if not game.takebacks:
                     return False
-                game.selected = None
+                choice = _pause(game, keys)
+                if choice == "quit":
+                    return False
+                if choice == "undo":
+                    game.take_back()
+                    ponder = game.show_eval or game.level == TOP
+                    since = time.ticks_ms()
             elif key == "ok":
                 piece = game.board[game.cursor]
                 if piece and piece.isupper() == game.human_white:
@@ -328,7 +391,7 @@ def _bot_turn(game, arena):
     try:
         # the weaker levels must not profit from what was pondered
         uci = wbm.best(game.start, " ".join(game.played), nodes, ms, noise,
-                       time.ticks_us() & 0x3FFFFFFF, arena, KEEP_TABLE if name == "Max" else 0)
+                       time.ticks_us() & 0x3FFFFFFF, arena, KEEP_TABLE if game.level == TOP else 0)
     finally:
         machine.freq(speed)
     hw.touch()
@@ -348,10 +411,11 @@ def run():
                                   ["Level", [l[0] for l in LEVELS], 1],
                                   ["Hints", ["Off", "On"], 1],
                                   ["Eval", ["Off", "On"], 1],
-                                  ["Pieces", ["Icons", "Letters"], 0]])
+                                  ["Pieces", ["Icons", "Letters"], 0],
+                                  ["Undo", ["Off", "On"], 0]])
     if cfg is None:
         return 0
-    color, level, hints, show_eval, letters = cfg
+    color, level, hints, show_eval, letters, takebacks = cfg
     arena = _arena()
     if arena is None:
         hw.oled_msg("CHESS", "Out of memory,", "please restart")
@@ -359,21 +423,29 @@ def run():
         return 0
 
     game = Game(color == 0, level, hints == 1, show_eval == 1, letters == 1)
-    result = None
-    while result is None:
-        if game.white == game.human_white:
-            if not _human_turn(game, arena):
-                hw.wait_release()
-                return 0
-        else:
-            _bot_turn(game, arena)
+    game.takebacks = takebacks == 1
+    while True:
         result = game.result()
+        if result is None:
+            if game.white == game.human_white:
+                if not _human_turn(game, arena):
+                    break
+            else:
+                _bot_turn(game, arena)
+            continue
 
-    game.draw("END", cursor=False)
-    time.sleep_ms(2500)
-    hw.oled_msg("GAME OVER", result, "", "press a button")
-    hw.wait_release()
-    while not hw.any_key():
-        time.sleep_ms(30)
+        game.draw("END", cursor=False)
+        time.sleep_ms(2500)
+        undo = game.can_take_back()
+        hw.oled_msg("GAME OVER", result, "JOY = take back" if undo else "", "MENU = leave")
+        keys = hw.Keys()
+        hits = keys.poll()
+        while "menu" not in hits and "ok" not in hits:
+            time.sleep_ms(30)
+            hits = keys.poll()
+        if not (undo and "ok" in hits):
+            break
+        game.take_back()
+
     hw.wait_release()
     return 0
