@@ -1,0 +1,5 @@
+usb/device/__init__.py,,
+usb/device/core.py,,
+usb/device/hid.py,,
+usb_device_hid-0.1.2.dist-info/METADATA,,
+usb_device_hid-0.1.2.dist-info/RECORD,,
